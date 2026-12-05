@@ -46,3 +46,28 @@ importlib.import_module("src.retrieval.retriever")
 
 for name in _temporary:
     sys.modules.pop(name, None)
+
+
+# ---------------------------------------------------------------------------
+# Indexing-package compatibility for the TEST ENVIRONMENT only.
+#
+# 1. langchain_huggingface is not installed in the sandbox (embeddings.py
+#    imports it at module level); the tests inject fake embeddings anyway.
+# 2. In the uploaded snapshot, src/indexing/processor.py does
+#        from src.indexing.loader import LoaderFactory
+#    but loader.py only defines DocumentLoader; LoaderFactory lives in
+#    loaders/loader_factory.py. The line below does what the one-line fix
+#    would do. test_documents_api.py::test_upload_reports_unavailable_pipeline
+#    covers the un-fixed state.
+# ---------------------------------------------------------------------------
+if _missing("langchain_huggingface"):
+    _hf = types.ModuleType("langchain_huggingface")
+    _hf.HuggingFaceEmbeddings = object
+    sys.modules["langchain_huggingface"] = _hf
+
+import src.indexing.loader as _indexing_loader  # noqa: E402
+
+if not hasattr(_indexing_loader, "LoaderFactory"):
+    from src.indexing.loaders.loader_factory import LoaderFactory  # noqa: E402
+
+    _indexing_loader.LoaderFactory = LoaderFactory

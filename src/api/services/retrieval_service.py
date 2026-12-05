@@ -15,6 +15,7 @@ from typing import Any
 from langchain_core.documents import Document
 
 from src.api.schemas.common import DocumentOut, QueryInfo, StageTimings
+from src.api.schemas.documents import IndexRefreshItem
 from src.api.schemas.evaluation import ChunkSummary, ChunksResponse
 from src.api.schemas.retrieval import (
     ComponentStatus,
@@ -31,7 +32,11 @@ from src.api.services.errors import (
     ServiceUnavailableError,
     UpstreamError,
 )
-from src.api.services.serialization import ContentResolver, document_to_out
+from src.api.services.serialization import (
+    ContentResolver,
+    document_to_out,
+    source_of,
+)
 from src.retrieval.query.query import Query
 from src.retrieval.retrievers.document_id import get_document_id
 
@@ -190,6 +195,28 @@ class RetrievalService:
         return True, None
 
     # ------------------------------------------------------------------
+    # Keeping retrieval indexes in step with ChromaDB
+    # ------------------------------------------------------------------
+
+    def refresh_indexes(self) -> dict[str, IndexRefreshItem]:
+        """Make new / deleted chunks visible to BM25 and SPLADE (no restart).
+
+        Never raises: a failure is reported per index so the caller (an
+        upload that already succeeded) can surface it as a warning.
+        """
+
+        try:
+            report = self.retriever.refresh_indexes()
+        except Exception as exc:
+            logger.exception("Index refresh failed.")
+            return {
+                "retrieval": IndexRefreshItem(
+                    ok=False, error=f"{type(exc).__name__}: {exc}"
+                )
+            }
+        return {name: IndexRefreshItem(**item) for name, item in report.items()}
+
+    # ------------------------------------------------------------------
     # Health
     # ------------------------------------------------------------------
 
@@ -213,6 +240,7 @@ class RetrievalService:
     def health(self) -> HealthResponse:
         components: dict[str, ComponentStatus] = {}
         warnings: list[str] = []
+        info: list[str] = []
         chroma_count: int | None = None
 
         try:
@@ -221,7 +249,8 @@ class RetrievalService:
                 ok=True, detail={"chunks": chroma_count}
             )
             if chroma_count == 0:
-                warnings.append("The ChromaDB collection is empty; every query will return no results.")
+                # Normal before the first upload: informational, not degraded.
+                info.append("The ChromaDB collection is empty; queries return no results until a document is uploaded (POST /documents/upload).")
         except Exception as exc:
             components["vector_store"] = ComponentStatus(
                 ok=False, error=f"{type(exc).__name__}: {exc}"
@@ -236,7 +265,8 @@ class RetrievalService:
         bm25 = self._status.get("bm25")
         if bm25 is not None and bm25.ok and chroma_count is not None:
             try:
-                indexed = len(self.retriever.bm25_retriever.bm25_retriever.docs)
+                inner = self.retriever.bm25_retriever.bm25_retriever
+                indexed = len(inner.docs) if inner is not None else 0
                 components["bm25"].detail["indexed_chunks"] = indexed
                 if indexed != chroma_count:
                     warnings.append(
@@ -278,7 +308,7 @@ class RetrievalService:
             retrieval_mode=self.retriever.mode.value,
             limits=self.limits(),
             components=components,
-            warnings=warnings,
+            warnings=info + warnings,
         )
 
     # ------------------------------------------------------------------
@@ -510,8 +540,19 @@ class RetrievalService:
         limit: int,
         offset: int,
         preview_chars: int = 200,
+        document_id: str | None = None,
     ) -> ChunksResponse:
-        where = {"source": source} if source else None
+        # Loader-written chunks use `file_name`; other writers use `source`.
+        conditions: list[dict] = []
+        if source:
+            conditions.append({"$or": [{"source": source}, {"file_name": source}]})
+        if document_id:
+            conditions.append({"file_id": document_id})
+        where = (
+            None
+            if not conditions
+            else conditions[0] if len(conditions) == 1 else {"$and": conditions}
+        )
         try:
             data = self.chroma.get(
                 where=where,
@@ -537,7 +578,7 @@ class RetrievalService:
                 ChunkSummary(
                     chunk_id=None if metadata.get("chunk_id") is None else str(metadata["chunk_id"]),
                     file_id=None if metadata.get("file_id") is None else str(metadata["file_id"]),
-                    source=None if metadata.get("source") is None else str(metadata["source"]),
+                    source=None if source_of(metadata) is None else str(source_of(metadata)),
                     chunk_index=index if isinstance(index, int) else None,
                     preview=(text or "")[:preview_chars],
                 )

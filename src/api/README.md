@@ -7,9 +7,11 @@ FastAPI backend to test, inspect and evaluate the existing retriever. It contain
 ## Run
 
 ```bash
-pip install fastapi uvicorn          # httpx is only needed to run the tests
+pip install fastapi uvicorn python-multipart   # python-multipart is required for file uploads
+# httpx + pytest only to run the tests; pymupdf / pymupdf4llm are already needed by your PDF loader
 uvicorn src.api.main:app --host 127.0.0.1 --port 8000
 ```
+Optional env vars: `API_DOCUMENTS_DIR` (default `./documents`), `API_MAX_UPLOAD_MB` (default `100`).
 Swagger UI: http://127.0.0.1:8000/docs
 
 Models (embeddings, reranker, Chroma, BM25, SPLADE) load once at startup. If startup
@@ -21,6 +23,9 @@ warns when the counts differ from ChromaDB.
 | | |
 |---|---|
 | `GET /`, `GET /health` | info; component status, limits, warnings |
+| `POST /documents/upload` | upload a PDF (multipart): indexed with the existing pipeline, searchable at once |
+| `GET /documents`, `GET /documents/{id}` | indexed documents / one document's metadata |
+| `DELETE /documents/{id}` | delete its chunks (exact ids), stored PDF, and refresh indexes |
 | `POST /retrieve` | final ranking + content + metadata + scores + timings |
 | `POST /retrieve/debug` | every stage: vector, bm25, splade, rrf, after_dedup, reranker_input, after_rerank, after_threshold, after_semantic_dedup, final |
 | `GET /evaluate/configurations` | evaluable configurations and their `max_k` |
@@ -29,6 +34,21 @@ warns when the counts differ from ChromaDB.
 
 `/retrieve` body: `{"query": "...", "top_k": 5, "decomposition": false, "mode": null}`
 (`mode`: `bm25|vector|splade|hybrid`, default = configured `RETRIEVAL_MODE`).
+
+## Documents
+* `document_id` = the `file_id` the pipeline writes on every chunk. The PDF is stored as
+  `<16 hex of content hash>_<sanitised name>.pdf` because the loader derives
+  `file_id = sha256(file name)`; this makes ids stable, unique per content, and duplicates detectable.
+* **Duplicates** (same bytes, any name) return HTTP 200 `status: duplicate`; nothing is added.
+  (The existing pipeline would otherwise silently store nothing for a repeat.)
+* After upload/delete the **BM25 index is rebuilt and the SPLADE index synced** (`Retriever.refresh_indexes()`);
+  vector search reads ChromaDB live. No restart needed. Failures are reported per index in `retrieval_indexes`/`warnings`.
+* Indexing runs in a worker thread (plain `def` routes), one writer at a time.
+* Known limits of the existing pipeline, surfaced rather than hidden: chunks are keyed by
+  `section + text`, so an identical chunk already stored by another document is skipped
+  (reported in `warnings` as "N of M chunks were not stored"); BM25 is case-sensitive; with
+  very few chunks (<3) BM25's idf is 0 for terms in one chunk.
+* `GET /corpus/chunks?document_id=...` lists a document's chunk ids (for evaluation datasets).
 
 ## Things the API reports honestly
 * **No query rewriting exists in the project**: `rewritten_query` is always `null`.

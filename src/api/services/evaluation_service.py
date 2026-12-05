@@ -42,6 +42,7 @@ from src.api.services.metrics import (
     dedupe_ranked,
 )
 from src.api.services.retrieval_service import RetrievalService
+from src.api.services.serialization import metadata_id
 from src.retrieval.query.query import Query
 from src.retrieval.reranker import Reranker
 
@@ -192,15 +193,16 @@ class EvaluationService:
 
     @staticmethod
     def _id_of(doc: Document, id_field: str) -> str | None:
-        value = (doc.metadata or {}).get(id_field)
-        return None if value is None or str(value) == "" else str(value)
+        return metadata_id(doc.metadata or {}, id_field)
 
     def _known_ids(self, id_field: str) -> set[str]:
         data = self.rs.chroma.get(include=["metadatas"])
         return {
-            str(m[id_field])
-            for m in (data.get("metadatas") or [])
-            if m and m.get(id_field) not in (None, "")
+            value
+            for value in (
+                metadata_id(m or {}, id_field) for m in (data.get("metadatas") or [])
+            )
+            if value is not None
         }
 
     def _evaluate_config(

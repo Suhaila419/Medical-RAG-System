@@ -222,6 +222,55 @@ class Retriever:
         docs = candidate_retriever.retrieve(query=query, trace=trace)
         return docs, trace
 
+    def refresh_indexes(self) -> dict[str, dict]:
+        """Make in-memory indexes reflect the current ChromaDB contents.
+
+        Call after documents were added or deleted, so the change is searchable
+        without restarting the process:
+
+        * vector - nothing to do (queries read ChromaDB live);
+        * BM25   - an immutable snapshot built at construction, so a fresh
+                   ``Bm25Retriever`` is built and swapped in;
+        * SPLADE - incremental ``refresh()`` (only new chunks are encoded).
+
+        Only indexes that were already built are refreshed; the others are
+        built from the current data when first used. One index failing does
+        not stop the others: each outcome is reported under its own key.
+        """
+
+        report: dict[str, dict] = {}
+
+        with self._build_lock:
+            built = set(self._components)
+
+        if "bm25" in built:
+            try:
+                fresh = self._build_component("bm25")  # slow part, no lock held
+            except Exception as exc:
+                logger.exception("BM25 refresh failed.")
+                report["bm25"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            else:
+                with self._build_lock:
+                    self._components["bm25"] = fresh
+                    # Hybrid / single wrappers hold the old BM25 object.
+                    self._candidate_retrievers.clear()
+                inner = fresh.bm25_retriever
+                report["bm25"] = {
+                    "ok": True,
+                    "chunks": len(inner.docs) if inner is not None else 0,
+                }
+
+        if "splade" in built:
+            try:
+                stats = self._components["splade"].refresh()
+            except Exception as exc:
+                logger.exception("SPLADE refresh failed.")
+                report["splade"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            else:
+                report["splade"] = {"ok": True, "chunks": stats.get("total"), "detail": stats}
+
+        return report
+
     def refresh_splade(self, force: bool = False) -> dict:
         """Sync the SPLADE index with ChromaDB (e.g. after new uploads)."""
 

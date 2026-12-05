@@ -29,7 +29,8 @@ def make_store(tmp_path, monkeypatch, rows=CORPUS, name="rag_test"):
     monkeypatch.setattr(indexing_settings, "CHROMA_PERSIST_DIRECTORY", str(tmp_path / "chroma"))
     monkeypatch.setattr(indexing_settings, "COLLECTION_NAME", name)
     store = VectorStore(embedding_model=DeterministicFakeEmbedding(size=32))
-    add_rows(store, rows)
+    if rows:
+        add_rows(store, rows)
     return store
 
 

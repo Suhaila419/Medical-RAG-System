@@ -81,9 +81,12 @@ def list_chunks(
     source: str | None = Query(default=None, description="Only chunks whose `source` metadata equals this."),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    document_id: str | None = Query(default=None, description="Only chunks of this document (the `document_id` from /documents)."),
     service: RetrievalService = Depends(get_retrieval_service),
 ) -> ChunksResponse:
     """Lists `chunk_id`, `file_id`, `source` and a text preview straight from
     ChromaDB. Use the `chunk_id` values in `relevant_doc_ids`."""
 
-    return service.list_chunks(source=source, limit=limit, offset=offset)
+    return service.list_chunks(
+        source=source, limit=limit, offset=offset, document_id=document_id
+    )

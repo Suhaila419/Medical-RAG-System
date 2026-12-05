@@ -44,10 +44,27 @@ def split_metadata(metadata: dict[str, Any]) -> tuple[dict, Scores, Provenance]:
     return stored, scores, provenance
 
 
+def source_of(metadata: dict[str, Any]) -> Any:
+    """The document name of a chunk.
+
+    Chunks written by the PDF loader carry ``file_name`` (not ``source``);
+    other writers may use ``source``. Both are accepted.
+    """
+
+    return (metadata or {}).get("source") or (metadata or {}).get("file_name")
+
+
+def metadata_id(metadata: dict[str, Any], id_field: str) -> str | None:
+    """Value of ``id_field`` for a chunk, or None when absent/empty."""
+
+    value = source_of(metadata) if id_field == "source" else (metadata or {}).get(id_field)
+    return None if value is None or str(value) == "" else str(value)
+
+
 def source_info(metadata: dict[str, Any]) -> SourceInfo:
     page = metadata.get("page", metadata.get("page_number"))
     return SourceInfo(
-        source=_as_str(metadata.get("source")),
+        source=_as_str(source_of(metadata)),
         file_id=_as_str(metadata.get("file_id")),
         page=_clean(page),
         section=_as_str(metadata.get("section")),

@@ -41,6 +41,12 @@ class Bm25Retriever:
             )
         ]
 
+        if not documents:
+            # BM25Okapi cannot be built from zero documents. An empty
+            # collection (fresh database, or its last document was deleted)
+            # simply has nothing to match; retrieve() returns [].
+            return None
+
         bm25_retriever = BM25Retriever.from_documents(documents)
         bm25_retriever.k = candidate_k
         return bm25_retriever
@@ -61,6 +67,9 @@ class Bm25Retriever:
 
     def retrieve(self, query: str, k: int | None = None) -> list[Document]:
         candidate_k = self.k if k is None else k
+
+        if self.bm25_retriever is None:
+            return []
 
         processed_query = self.bm25_retriever.preprocess_func(query)
         scores = np.asarray(
